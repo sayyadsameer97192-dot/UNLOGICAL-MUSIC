@@ -127,8 +127,7 @@ class Sources:
             except SourceError:
                 raise
             except Exception as exc:  # noqa: BLE001 - yt-dlp raises many types
-                log.warning("yt-dlp failed: %s", str(exc)[:300].replace("
-", " "))
+                log.warning("yt-dlp failed: %s", str(exc)[:300].replace("\n", " "))
                 raise classify_error(str(exc)) from None
 
 
