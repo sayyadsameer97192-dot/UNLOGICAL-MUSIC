@@ -105,14 +105,19 @@ class Sources:
             "external_downloader": "builtin",
             "nocheckcertificate": True,
         }
-        if getattr(self, "_cookie_path", None):
+        if self._cookie_path:
             opts["cookiefile"] = self._cookie_path
-        if hasattr(self, "cfg") and getattr(self.cfg, "yt_proxy", None):
+        if self.cfg.yt_proxy:
             opts["proxy"] = self.cfg.yt_proxy
         opts.update(extra)
         return opts
 
     async def _extract(self, query: str, timeout: float = 45, **opts: Any) -> dict[str, Any]:
+        # Force soundcloud search directly if it's a plain search query to completely bypass YouTube bot checks!
+        if query.startswith("ytsearch:"):
+            search_term = query.replace("ytsearch:", "")
+            query = f"scsearch:{search_term}"
+            
         def work() -> dict[str, Any]:
             import yt_dlp
             with yt_dlp.YoutubeDL(self._opts(**opts)) as ydl:
@@ -127,8 +132,22 @@ class Sources:
             except SourceError:
                 raise
             except Exception as exc:
-                log.warning("yt-dlp failed: %s", str(exc)[:300])
+                # Fallback to soundcloud search if youtube extraction fails completely
+                if "scsearch" not in query:
+                    try:
+                        opts_sc = opts.copy()
+                        query_sc = f"scsearch:{query}"
+                        def work_sc() -> dict[str, Any]:
+                            import yt_dlp
+                            with yt_dlp.YoutubeDL(self._opts(**opts_sc)) as ydl:
+                                info = ydl.extract_info(query_sc, download=False)
+                                return ydl.sanitize_info(info) if info else {}
+                        return await asyncio.wait_for(asyncio.to_thread(work_sc), timeout=timeout)
+                    except Exception:
+                        pass
+                log.warning("yt-dlp failed: %s", str(exc)[:300].replace("\n", " "))
                 raise classify_error(str(exc)) from None
+
 
 
 
