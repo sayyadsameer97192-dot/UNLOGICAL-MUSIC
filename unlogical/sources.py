@@ -105,16 +105,16 @@ class Sources:
             "external_downloader": "builtin",
             "nocheckcertificate": True,
         }
-        if self._cookie_path:
+        if getattr(self, "_cookie_path", None):
             opts["cookiefile"] = self._cookie_path
-        if self.cfg.yt_proxy:
+        if hasattr(self, "cfg") and getattr(self.cfg, "yt_proxy", None):
             opts["proxy"] = self.cfg.yt_proxy
         opts.update(extra)
         return opts
 
     async def _extract(self, query: str, timeout: float = 45, **opts: Any) -> dict[str, Any]:
         def work() -> dict[str, Any]:
-            yt_dlp = _ydl_module()
+            import yt_dlp
             with yt_dlp.YoutubeDL(self._opts(**opts)) as ydl:
                 info = ydl.extract_info(query, download=False)
                 return ydl.sanitize_info(info) if info else {}
@@ -126,8 +126,8 @@ class Sources:
                 raise SourceError("The music source took too long to respond. Try again.", "other") from None
             except SourceError:
                 raise
-            except Exception as exc:  # noqa: BLE001 - yt-dlp raises many types
-                log.warning("yt-dlp failed: %s", str(exc)[:300].replace("\n", " "))
+            except Exception as exc:
+                log.warning("yt-dlp failed: %s", str(exc)[:300])
                 raise classify_error(str(exc)) from None
 
 
