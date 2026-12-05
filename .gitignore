@@ -1,0 +1,13 @@
+.env
+*.db
+*.db-wal
+*.db-shm
+data/*
+!data/.gitkeep
+__pycache__/
+*.pyc
+.venv/
+venv/
+cookies.txt
+*.log
+.DS_Store

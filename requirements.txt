@@ -1,0 +1,10 @@
+# Discord (the [voice] extra installs PyNaCl and `davey`, which Discord's mandatory DAVE voice encryption needs)
+discord.py[voice]>=2.7.1,<3
+aiohttp>=3.9,<4
+python-dotenv>=1.0
+
+# Audio extraction. YouTube needs yt-dlp-ejs (included in [default]) plus a JS runtime (deno) - see Dockerfile.
+yt-dlp[default]>=2025.11.12
+
+# Only used when DATABASE_URL points to Postgres (persistence that survives restarts)
+asyncpg>=0.29

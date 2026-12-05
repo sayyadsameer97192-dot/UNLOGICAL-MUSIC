@@ -1,0 +1,30 @@
+# Render Blueprint - free web service running the bot in Docker.
+# Free web services spin down after 15 minutes without inbound HTTP traffic and have an ephemeral disk:
+# read README.md -> "Free-tier limitations" before relying on this.
+services:
+  - type: web
+    name: unlogical-music
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: DISCORD_TOKEN
+        sync: false            # paste in the Render dashboard, never commit it
+      - key: OWNER_IDS
+        sync: false            # your Discord user ID(s), comma separated
+      - key: DATABASE_URL
+        sync: false            # optional: Postgres URL for persistence across restarts
+      - key: YT_COOKIES_B64
+        sync: false            # optional: see README (YouTube blocking)
+      - key: AI_API_KEY
+        sync: false            # optional: enables AI search rewriting
+      - key: AI_BASE_URL
+        sync: false
+      - key: AI_MODEL
+        sync: false
+      - key: ENABLE_PREFIX_COMMANDS
+        value: "false"
+      - key: LOG_LEVEL
+        value: INFO
