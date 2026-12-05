@@ -90,7 +90,7 @@ class Sources:
             except OSError:
                 pass
 
-    def _opts(self, **extra: Any) -> dict[str, Any]:
+        def _opts(self, **extra: Any) -> dict[str, Any]:
         opts: dict[str, Any] = {
             "quiet": True,
             "no_warnings": True,
@@ -116,8 +116,6 @@ class Sources:
         def work() -> dict[str, Any]:
             yt_dlp = _ydl_module()
             with yt_dlp.YoutubeDL(self._opts(**opts)) as ydl:
-                info = ydl.extract_info(query, download=False)
-                return ydl.sanitize_info(info) if info else {}
 
         async with self._sem:
             try:
