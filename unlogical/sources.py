@@ -54,7 +54,7 @@ def classify_error(raw: str) -> SourceError:
     return SourceError("Couldn't load that track right now.", "other")
 
 
-def _ydl_module():
+def __module():
     import yt_dlp  # imported lazily so the rest of the project can be imported without it
 
     return yt_dlp
@@ -102,6 +102,8 @@ class Sources:
             "retries": 3,
             "extractor_retries": 2,
             "source_address": "0.0.0.0",
+            "external_downloader": "builtin",
+            "nocheckcertificate": True,
         }
         if self._cookie_path:
             opts["cookiefile"] = self._cookie_path
