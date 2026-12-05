@@ -112,10 +112,12 @@ class Sources:
         opts.update(extra)
         return opts
 
-    async def _extract(self, query: str, timeout: float = 45, **opts: Any) -> dict[str, Any]:
+        async def _extract(self, query: str, timeout: float = 45, **opts: Any) -> dict[str, Any]:
         def work() -> dict[str, Any]:
             yt_dlp = _ydl_module()
             with yt_dlp.YoutubeDL(self._opts(**opts)) as ydl:
+                info = ydl.extract_info(query, download=False)
+                return ydl.sanitize_info(info) if info else {}
 
         async with self._sem:
             try:
@@ -127,6 +129,8 @@ class Sources:
             except Exception as exc:  # noqa: BLE001 - yt-dlp raises many types
                 log.warning("yt-dlp failed: %s", str(exc)[:300].replace("\n", " "))
                 raise classify_error(str(exc)) from None
+
+
 
     # ------------------------------------------------------------------ mapping
     @staticmethod
