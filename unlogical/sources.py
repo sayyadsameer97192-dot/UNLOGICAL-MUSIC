@@ -91,19 +91,19 @@ class Sources:
                 pass
 
         def _opts(self, **extra: Any) -> dict[str, Any]:
-        opts: dict[str, Any] = {
-            "quiet": True,
-            "no_warnings": True,
-            "noprogress": True,
-            "skip_download": True,
-            "noplaylist": True,
-            "format": "bestaudio[abr<=160]/bestaudio/best",
-            "socket_timeout": 15,
-            "retries": 3,
-            "extractor_retries": 2,
-            "source_address": "0.0.0.0",
-            "external_downloader": "builtin",
-            "nocheckcertificate": True,
+            opts: dict[str, Any] = {
+                "quiet": True,
+                "no_warnings": True,
+                "noprogress": True,
+                "skip_download": True,
+                "noplaylist": True,
+                "format": "bestaudio[abr<=160]/bestaudio/best",
+                "socket_timeout": 15,
+                "retries": 3,
+                "extractor_retries": 2,
+                "source_address": "0.0.0.0",
+                "external_downloader": "builtin",
+                "nocheckcertificate": True,
         }
         if self._cookie_path:
             opts["cookiefile"] = self._cookie_path
