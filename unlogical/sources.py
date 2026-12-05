@@ -113,22 +113,22 @@ class Sources:
         return opts
 
         async def _extract(self, query: str, timeout: float = 45, **opts: Any) -> dict[str, Any]:
-        def work() -> dict[str, Any]:
-            yt_dlp = _ydl_module()
-            with yt_dlp.YoutubeDL(self._opts(**opts)) as ydl:
-                info = ydl.extract_info(query, download=False)
-                return ydl.sanitize_info(info) if info else {}
+            def work() -> dict[str, Any]:
+                yt_dlp = _ydl_module()
+                with yt_dlp.YoutubeDL(self._opts(**opts)) as ydl:
+                    info = ydl.extract_info(query, download=False)
+                    return ydl.sanitize_info(info) if info else {}
 
-        async with self._sem:
-            try:
-                return await asyncio.wait_for(asyncio.to_thread(work), timeout=timeout)
-            except asyncio.TimeoutError:
-                raise SourceError("The music source took too long to respond. Try again.", "other") from None
-            except SourceError:
-                raise
-            except Exception as exc:  # noqa: BLE001 - yt-dlp raises many types
-                log.warning("yt-dlp failed: %s", str(exc)[:300].replace("\n", " "))
-                raise classify_error(str(exc)) from None
+            async with self._sem:
+                try:
+                    return await asyncio.wait_for(asyncio.to_thread(work), timeout=timeout)
+                except asyncio.TimeoutError:
+                    raise SourceError("The music source took too long to respond. Try again.", "other") from None
+                except SourceError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - yt-dlp raises many types
+                    log.warning("yt-dlp failed: %s", str(exc)[:300].replace("\n", " "))
+                    raise classify_error(str(exc)) from None
 
 
 
