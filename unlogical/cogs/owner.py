@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 
 import discord
 from discord import app_commands
@@ -9,7 +10,7 @@ from discord.ext import commands
 
 from .. import theme
 from ..helpers import send
-from ..utils import UserFacingError, md_escape, truncate
+from ..utils import UserFacingError, is_http_url, is_public_url, md_escape, truncate
 from ..views import ConfirmView
 
 log = logging.getLogger("unlogical.owner")
@@ -20,6 +21,40 @@ def _snowflake(raw: str) -> int:
     if not raw.isdigit() or not 15 <= len(raw) <= 20:
         raise UserFacingError("That doesn't look like a valid Discord ID.")
     return int(raw)
+
+
+def _yt_hints(report: dict) -> list[str]:
+    """Plain-language next steps derived from a Sources.diagnose() report."""
+    hints: list[str] = []
+    cookies = report["cookies"]
+    if not report["ffmpeg"]:
+        hints.append("FFmpeg is missing — deploy with the provided **Dockerfile** (Render: runtime *Docker*, not *Python*).")
+    if not report["js_runtime"]:
+        hints.append("No JavaScript runtime (deno) — YouTube extraction will fail. Use the provided Dockerfile.")
+    if cookies.get("loaded") and (not cookies["auth_present"] or cookies["malformed"]):
+        hints.append("The cookie file looks wrong (no login cookies or malformed lines). Re-export it as Netscape `cookies.txt` while logged in.")
+    if report.get("result") == "FAILED":
+        kind, raw = report.get("kind"), (report.get("raw") or "").lower()
+        if kind == "blocked":
+            if cookies.get("loaded"):
+                hints.append(
+                    "YouTube refuses even with cookies: they are probably **expired/rotated** (export from a private window and close it "
+                    "right away) or this Render IP is flagged. Next: fresh cookies, then `YT_PROXY`, or host on a home/VM IP."
+                )
+            else:
+                hints.append("YouTube blocks this server IP. Set `YT_COOKIES_B64` (fresh cookies of a throw-away account) or `YT_PROXY`.")
+        elif "format" in raw and "not available" in raw:
+            hints.append(
+                "No downloadable format returned. Try `/owner ytcheck clients:tv,web_safari,mweb` (or another list), "
+                "then put the working list in `YT_PLAYER_CLIENTS`."
+            )
+        elif kind == "unavailable":
+            hints.append("That specific video is unavailable — test with the default video (leave `target` empty).")
+        else:
+            hints.append("Unknown failure: send the *Error detail* above to whoever is helping you (it contains no secrets).")
+    elif report.get("result") == "OK":
+        hints.append("YouTube extraction works. If songs still don't play, the problem is voice/FFmpeg — check the host logs around `/play`.")
+    return hints
 
 
 class Owner(commands.Cog, name="Owner"):
@@ -34,7 +69,7 @@ class Owner(commands.Cog, name="Owner"):
     @commands.hybrid_group(name="owner", description="Owner-only controls")
     @app_commands.default_permissions(administrator=True)
     async def owner(self, ctx: commands.Context) -> None:
-        raise UserFacingError("Use a subcommand: servers, sync, blacklist, unblacklist, leave, shutdown.")
+        raise UserFacingError("Use a subcommand: servers, sync, ytcheck, blacklist, unblacklist, leave, shutdown.")
 
     @owner.command(name="servers", description="List servers and active voice sessions")
     async def owner_servers(self, ctx: commands.Context) -> None:
@@ -88,6 +123,63 @@ class Owner(commands.Cog, name="Owner"):
         await self.bot.players.destroy_guild(guild.id, "The bot owner removed me from this server.")
         await guild.leave()
         await send(ctx, embed=theme.ok(f"Left **{md_escape(guild.name)}**."), ephemeral=True)
+
+    @owner.command(name="ytcheck", description="Diagnose YouTube playback (shows no secrets)")
+    @app_commands.describe(
+        target="Video URL to test (default: a short public test video)",
+        clients="Optional yt-dlp player clients, e.g. tv,web_safari,mweb",
+    )
+    async def owner_ytcheck(self, ctx: commands.Context, target: str | None = None, clients: str | None = None) -> None:
+        await ctx.defer(ephemeral=True)
+        url = (target or "https://www.youtube.com/watch?v=jNQXAC9IVRw").strip()
+        if not is_http_url(url) or not await is_public_url(url):
+            raise UserFacingError("Give a public http(s) video URL (or leave it empty).")
+        client_list = None
+        if clients:
+            client_list = [c.strip() for c in clients.split(",") if re.fullmatch(r"[a-z0-9_]{2,30}", c.strip())][:6]
+            if not client_list:
+                raise UserFacingError("`clients` must look like `tv,web_safari,mweb`.")
+
+        report = await self.bot.sources.diagnose(url, client_list)
+        cookies = report["cookies"]
+        if cookies.get("loaded"):
+            cookie_text = (
+                f"{cookies['cookies']} cookies · {cookies['expired']} expired · {cookies['malformed']} malformed\n"
+                f"login cookies: {', '.join(cookies['auth_present']) or 'NONE'}"
+            )
+        else:
+            cookie_text = "none loaded (`YT_COOKIES_B64` empty or not decodable)"
+        ok = report.get("result") == "OK"
+        embed = theme.embed("◈ YOUTUBE CHECK", color=theme.C_OK if ok else theme.C_ERR)
+        embed.add_field(
+            name="Runtime",
+            value=(
+                f"yt-dlp `{report['yt_dlp']}` · JS runtime: {', '.join(report['js_runtime']) or '**none**'}\n"
+                f"curl_cffi: {'yes' if report['curl_cffi'] else 'no'} · FFmpeg: {'yes' if report['ffmpeg'] else '**missing**'} · "
+                f"proxy: {'yes' if report['proxy'] else 'no'}\nclients: {', '.join(report['clients'])}\n"
+                f"mode: {report.get('mode', 'youtube')} · YouTube paused: {report.get('youtube_paused_s', 0)}s · "
+                f"bot RAM: {report.get('rss_mb') or '?'} MB"
+            ),
+            inline=False,
+        )
+        embed.add_field(name="Cookies", value=cookie_text, inline=False)
+        if ok:
+            embed.add_field(
+                name="Test",
+                value=(
+                    f"✅ OK in {report['seconds']}s — {md_escape(report['title'])}\n{report['format']}\n"
+                    f"stream host: {report['stream_host']} (public: {report['stream_host_ok']})"
+                ),
+                inline=False,
+            )
+        else:
+            detail = truncate(str(report.get("raw", "")).replace("`", "'"), 700)
+            embed.add_field(name="Test", value=f"❌ FAILED ({report.get('kind')}) after {report['seconds']}s", inline=False)
+            embed.add_field(name="Error detail", value=f"```{detail}```", inline=False)
+        hints = _yt_hints(report)
+        if hints:
+            embed.add_field(name="What to do", value=truncate("\n".join(f"• {h}" for h in hints), 1000), inline=False)
+        await send(ctx, embed=embed, ephemeral=True)
 
     @owner.command(name="shutdown", description="Save all queues and shut the bot down")
     async def owner_shutdown(self, ctx: commands.Context) -> None:
