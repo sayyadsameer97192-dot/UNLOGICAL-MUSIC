@@ -108,8 +108,8 @@ class Music(commands.Cog, name="Music"):
             async def on_pick(track: Track) -> str:
                 return await self._queue(ctx, [track], front=front)
 
-            view = SearchSelectView(ctx.author.id, resolved.tracks, on_pick)
-            embed = search_embed(resolved.tracks, resolved.note)
+            view = SearchSelectView(ctx.author.id, resolved.items, on_pick)
+            embed = search_embed(resolved.items, resolved.note)
             if resolved.ai_used:
                 embed.set_footer(text=f"{theme.FOOTER} • AI-assisted search")
             view.message = await send(ctx, embed=embed, view=view)
