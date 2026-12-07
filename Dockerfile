@@ -22,4 +22,4 @@ RUN useradd --create-home --uid 10001 bot && mkdir -p /app/data && chown -R bot:
 USER bot
 
 EXPOSE 10000
-CMD ["python", "bot.py"]
+CMD ["sh", "start.sh"]

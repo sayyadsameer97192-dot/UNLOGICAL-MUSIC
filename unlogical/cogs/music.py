@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 from urllib.parse import urlparse
 
@@ -23,8 +23,10 @@ log = logging.getLogger("unlogical.music")
 
 @dataclass
 class Resolved:
-    kind: str  # "play" | "choose"
-    tracks: list[Track]
+    """Outcome of resolving a /play request. ``tracks`` always holds the candidate(s) (never None)."""
+
+    kind: str  # "play" -> queue ``tracks`` directly, "choose" -> let the user pick one of ``tracks``
+    tracks: list[Track] = field(default_factory=list)
     note: str = ""
     playlist_title: str | None = None
     ai_used: bool = False
@@ -45,6 +47,16 @@ class Music(commands.Cog, name="Music"):
         return True
 
     # ------------------------------------------------------------------ resolving
+    async def _find(self, query: str, *, force_choose: bool):
+        """Run the smart search. Unexpected failures become a friendly message, never a traceback."""
+        try:
+            return await self.bot.smart.find(query, force_choose=force_choose)
+        except UserFacingError:
+            raise  # includes SourceError (e.g. every music source is blocked)
+        except Exception:  # noqa: BLE001
+            log.exception("search failed for %r", query)
+            raise UserFacingError("The search failed unexpectedly. Please try again in a moment.") from None
+
     async def _resolve(self, query: str, *, force_choose: bool) -> Resolved:
         sources = self.bot.sources
         if is_http_url(query):
@@ -56,12 +68,14 @@ class Music(commands.Cog, name="Music"):
                         "Spotify doesn't provide playable audio, and I can only read single **track** links. "
                         "Send the song name instead (or a YouTube / SoundCloud link)."
                     )
-                outcome = await self.bot.smart.find(title, force_choose=True)
-                if outcome.kind == "none":
-                    raise UserFacingError(f"Couldn't find “{md_escape(title)}” on YouTube/SoundCloud.")
+                outcome = await self._find(title, force_choose=True)
+                found = list(outcome.items or [])
+                if outcome.kind == "none" or not found:
+                    raise UserFacingError(f"Couldn't find “{md_escape(title)}” on the available music sources.")
                 return Resolved(
-                    "choose", outcome.items,
-                    note=f"Spotify can't be streamed. I searched for **{md_escape(title)}** on YouTube/SoundCloud — pick the right version:",
+                    kind="choose",
+                    tracks=found,
+                    note=f"Spotify can't be streamed. I searched for **{md_escape(title)}** instead — pick the right version:",
                     ai_used=outcome.ai_used,
                 )
             if host.endswith(("music.apple.com", "itunes.apple.com")):
@@ -69,10 +83,14 @@ class Music(commands.Cog, name="Music"):
                     "Apple Music links don't provide playable audio. Send the song name or a YouTube / SoundCloud link."
                 )
             tracks, title = await sources.from_url(query)
-            return Resolved("play", tracks, playlist_title=title)
+            tracks = list(tracks or [])
+            if not tracks:
+                raise UserFacingError("I couldn't read anything playable from that link.")
+            return Resolved(kind="play", tracks=tracks, playlist_title=title)
 
-        outcome = await self.bot.smart.find(query, force_choose=force_choose)
-        if outcome.kind == "none":
+        outcome = await self._find(query, force_choose=force_choose)
+        found = list(outcome.items or [])
+        if outcome.kind == "none" or not found:
             raise UserFacingError(
                 "I couldn't find anything for that. Try adding the artist (e.g. `Kesariya Arijit Singh`) "
                 "or paste a link."
@@ -82,9 +100,19 @@ class Music(commands.Cog, name="Music"):
             parsed = outcome.parsed
             hint = f" I understood: *{parsed.summary}*." if parsed and parsed.summary and parsed.structured else ""
             note = "Not 100% sure which song you want — pick one:" + hint
-        return Resolved(outcome.kind, outcome.items, note=note, ai_used=outcome.ai_used)
+        return Resolved(kind=outcome.kind, tracks=found, note=note, ai_used=outcome.ai_used)
+
+    def _source_hint(self, tracks: list[Track]) -> str:
+        """Tell the user when SoundCloud is being used because YouTube is paused (bot-check)."""
+        sources = self.bot.sources
+        if tracks and tracks[0].source == "soundcloud" and getattr(sources, "mode", "youtube") == "youtube":
+            if not sources.youtube_available():
+                return "\n*YouTube is temporarily unavailable from this server, so this comes from SoundCloud.*"
+        return ""
 
     async def _queue(self, ctx: commands.Context, tracks: list[Track], *, front: bool, title: str | None = None) -> str:
+        if not tracks:
+            raise UserFacingError("Nothing playable was found.")
         player = await ensure_player(ctx, connect=True)
         fields = requester_fields(ctx.author)
         queued = [t.clone(**fields) for t in tracks]
@@ -97,19 +125,24 @@ class Music(commands.Cog, name="Music"):
             skipped = f" ({len(queued) - added} skipped: queue limit reached)" if added < len(queued) else ""
             return f"Added **{added}** tracks from {label}.{skipped}"
         name = f"**{md_escape(queued[0].title)}**"
-        return f"Now starting {name}." if position == 0 else f"Queued {name} at position **#{position}**."
+        text = f"Now starting {name}." if position == 0 else f"Queued {name} at position **#{position}**."
+        return text + self._source_hint(queued)
 
     async def _play_flow(self, ctx: commands.Context, query: str, *, front: bool = False, force_choose: bool = False) -> None:
         query = clean_query(query)
         await ensure_player(ctx, connect=True)  # fail fast (voice / permissions) before searching
         resolved = await self._resolve(query, force_choose=force_choose)
+        if not resolved.tracks:
+            raise UserFacingError("Nothing playable was found for that.")
 
         if resolved.kind == "choose":
+            choices = resolved.tracks[:10]
+
             async def on_pick(track: Track) -> str:
                 return await self._queue(ctx, [track], front=front)
 
-            view = SearchSelectView(ctx.author.id, resolved.items, on_pick)
-            embed = search_embed(resolved.items, resolved.note)
+            view = SearchSelectView(ctx.author.id, choices, on_pick)
+            embed = search_embed(choices, resolved.note)
             if resolved.ai_used:
                 embed.set_footer(text=f"{theme.FOOTER} • AI-assisted search")
             view.message = await send(ctx, embed=embed, view=view)

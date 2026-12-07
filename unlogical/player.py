@@ -75,6 +75,7 @@ class GuildPlayer:
         self._dirty = False
         self._last_flush = 0.0
         self._last_np = 0.0
+        self._np_task: asyncio.Task | None = None
         self._idle_since: float | None = time.monotonic()
         self._alone_since: float | None = None
         self._disc_since: float | None = None
@@ -175,7 +176,9 @@ class GuildPlayer:
         if vc.is_playing() or vc.is_paused():
             vc.stop()
         self._source, self.applied = source, state
-        vc.play(source, after=lambda err, g=gen: self._after(g, err))
+        # lighter on a weak CPU: no in-band FEC, 96 kbps stereo is plenty for music
+        vc.play(source, after=lambda err, g=gen: self._after(g, err), bitrate=96, fec=False,
+                expected_packet_loss=0.0, signal_type="music")
         self._paused, self._paused_since, self._idle_since = False, None, None
         self._mark_dirty()
 
@@ -519,7 +522,19 @@ class GuildPlayer:
                 log.debug("[%s] can't edit Now Playing: %s", self.guild_id, exc)
 
     async def refresh_np(self) -> None:
-        if self.np_message is not None and self.current is not None:
+        """Edit the Now Playing panel, at most once every 2 s (Discord rate-limits message edits)."""
+        if self.np_message is None or self.current is None:
+            return
+        wait = 2.0 - (time.monotonic() - self._last_np)
+        if wait > 0:
+            if self._np_task is None or self._np_task.done():
+                self._np_task = self.bot.spawn(self._delayed_np(wait), name=f"np-refresh-{self.guild_id}")
+            return
+        await self.update_np(new=False)
+
+    async def _delayed_np(self, delay: float) -> None:
+        await asyncio.sleep(delay)
+        if not self.closing and self.np_message is not None and self.current is not None:
             await self.update_np(new=False)
 
     async def _announce_end(self, text: str) -> None:
@@ -649,6 +664,8 @@ class GuildPlayer:
                 log.exception("[%s] failed to save snapshot", self.guild_id)
         if self._task and self._task is not asyncio.current_task():
             self._task.cancel()
+        if self._np_task and self._np_task is not asyncio.current_task():
+            self._np_task.cancel()
         self._gen += 1
         vc = self.voice
         if vc is not None:

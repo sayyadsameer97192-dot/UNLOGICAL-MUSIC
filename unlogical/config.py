@@ -64,7 +64,9 @@ class Config:
     ai_model: str
     yt_cookies_b64: str = field(repr=False)
     yt_proxy: str = field(repr=False)
+    yt_player_clients: tuple[str, ...]
     soundcloud_fallback: bool
+    source_mode: str
     ffmpeg_path: str
 
     @property
@@ -113,14 +115,16 @@ def load_config() -> Config:
         max_track_seconds=_int("MAX_TRACK_SECONDS", 4 * 3600, 60),
         idle_leave_seconds=_int("IDLE_LEAVE_SECONDS", 300, 30),
         alone_leave_seconds=_int("ALONE_LEAVE_SECONDS", 120, 15),
-        np_refresh_seconds=_int("NP_REFRESH_SECONDS", 30, 0),
+        np_refresh_seconds=_int("NP_REFRESH_SECONDS", 60, 0),
         recovery_max_age=_int("RECOVERY_MAX_AGE_SECONDS", 6 * 3600, 60),
         ai_api_key=_str("AI_API_KEY"),
         ai_base_url=_str("AI_BASE_URL").rstrip("/"),
         ai_model=_str("AI_MODEL"),
         yt_cookies_b64=_str("YT_COOKIES_B64"),
         yt_proxy=_str("YT_PROXY"),
+        yt_player_clients=tuple(c for c in (x.strip() for x in _str("YT_PLAYER_CLIENTS").split(",")) if c.replace("_", "").isalnum()),
         soundcloud_fallback=_bool("SOUNDCLOUD_FALLBACK", True),
+        source_mode=_str("SOURCE_MODE", "youtube").lower() if _str("SOURCE_MODE", "youtube").lower() in ("youtube", "soundcloud") else "youtube",
         ffmpeg_path=_str("FFMPEG_PATH", "ffmpeg"),
     )
 

@@ -580,7 +580,7 @@ class SmartSearch:
             if isinstance(res, BaseException):
                 errors.append(res)
             else:
-                tracks.extend(res)
+                tracks.extend(res or [])  # a misbehaving search function may return None
         if not tracks and errors:
             raise errors[0]
         return tracks

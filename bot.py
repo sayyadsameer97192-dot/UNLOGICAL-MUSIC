@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import shutil
 import signal
 import sys
@@ -48,6 +49,32 @@ def _unwrap(error: BaseException) -> BaseException:
             break
         error = inner
     return error
+
+
+def _ver(text: str) -> tuple[int, ...]:
+    parts: list[int] = []
+    for piece in re.split(r"[.+\-]", text or ""):
+        if not piece.isdigit():
+            break
+        parts.append(int(piece))
+    return tuple(parts)
+
+
+def voice_stack_problem(discord_py: str, davey: str | None) -> str | None:
+    """Known-bad voice dependency combinations (they connect fine but play SILENCE)."""
+    if davey is None:
+        return "The 'davey' package is missing: Discord voice needs it. Install discord.py[voice]."
+    if _ver(davey) >= (0, 2) and _ver(discord_py) <= (2, 7, 1):
+        return (
+            f"davey {davey} with discord.py {discord_py} plays SILENT audio (the bot looks like it is speaking but nobody "
+            "hears it). Pin 'davey>=0.1.7,<0.2' in requirements.txt and redeploy."
+        )
+    return None
+
+
+def _interaction_expired(error: BaseException) -> bool:
+    """Discord error 10062: the 3-second window to acknowledge the interaction was missed."""
+    return isinstance(error, discord.NotFound) and getattr(error, "code", None) == 10062
 
 
 class UnlogicalBot(commands.Bot):
@@ -114,6 +141,7 @@ class UnlogicalBot(commands.Bot):
         self.add_check(self._blacklist_check)
         self.tree.on_error = self.on_tree_error  # type: ignore[assignment]
         self._startup_checks()
+        self.spawn(self._lag_monitor(), name="lag-monitor")
         await self._start_web()
         if cfg.sync_on_start:
             await self._sync_commands()
@@ -126,6 +154,20 @@ class UnlogicalBot(commands.Bot):
                     break
                 except OSError:
                     continue
+        try:
+            from importlib.metadata import PackageNotFoundError, version
+
+            dpy = version("discord.py")
+            try:
+                davey: str | None = version("davey")
+            except PackageNotFoundError:
+                davey = None
+            log.info("Voice stack: discord.py %s, davey %s", dpy, davey or "MISSING")
+            problem = voice_stack_problem(dpy, davey)
+            if problem:
+                log.error(problem)
+        except Exception:  # noqa: BLE001 - diagnostics must never stop the bot
+            log.debug("could not inspect the voice stack", exc_info=True)
         if not discord.opus.is_loaded():
             log.error("libopus could not be loaded — voice playback will not work. Install libopus (see Dockerfile).")
         if shutil.which(self.cfg.ffmpeg_path) is None:
@@ -179,6 +221,17 @@ class UnlogicalBot(commands.Bot):
         self._ready_once = True
         self.spawn(self._recover(), name="queue-recovery")
 
+    async def _lag_monitor(self) -> None:
+        """Warn when the event loop is starved (typical on 0.1 CPU hosts): interactions then miss Discord's 3 s window."""
+        last_warning = 0.0
+        while True:
+            started = time.monotonic()
+            await asyncio.sleep(1.0)
+            lag = time.monotonic() - started - 1.0
+            if lag > 1.5 and time.monotonic() - last_warning > 60:
+                last_warning = time.monotonic()
+                log.warning("Event loop was starved for %.1fs - the host CPU is too slow right now; commands may time out.", lag)
+
     async def _recover(self) -> None:
         try:
             count = await self.players.recover_all()
@@ -217,6 +270,9 @@ class UnlogicalBot(commands.Bot):
         """Return ``(message, unexpected)``. ``message`` is None when the error should be ignored."""
         if isinstance(error, (UserFacingError, UserCheckFailure)):
             return str(error), False
+        if _interaction_expired(error):
+            return ("I was too slow to answer Discord in time (the host is busy or just woke up). "
+                    "Please run the command again."), False
         if isinstance(error, (commands.CommandNotFound, commands.DisabledCommand)):
             return None, False
         if isinstance(error, (commands.CommandOnCooldown, app_commands.CommandOnCooldown)):
@@ -254,6 +310,15 @@ class UnlogicalBot(commands.Bot):
             if len(self._reported) > 500:
                 self._reported = set(list(self._reported)[-100:])
         embed = theme.error(message)
+        if _interaction_expired(error):
+            log.warning("Interaction expired before the bot could answer (%s): the host is too slow/busy right now.", where)
+            channel = getattr(ctx_or_interaction, "channel", None)
+            if channel is not None:
+                try:
+                    await channel.send(embed=embed)
+                except discord.HTTPException:
+                    pass
+            return
         try:
             if isinstance(ctx_or_interaction, discord.Interaction):
                 if ctx_or_interaction.response.is_done():

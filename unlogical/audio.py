@@ -221,6 +221,8 @@ def build_ffmpeg_options(
     before = [
         "-nostdin",
         "-loglevel error",
+        "-threads 1",
+        "-filter_threads 1",
         "-protocol_whitelist http,https,tcp,tls,crypto,httpproxy",
         "-reconnect 1",
         "-reconnect_streamed 1",

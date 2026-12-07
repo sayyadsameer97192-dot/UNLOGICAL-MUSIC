@@ -143,8 +143,8 @@ class Throttle:
         if len(self._last) > 2048:
             cutoff = now - self.seconds
             self._last = {k: v for k, v in self._last.items() if v > cutoff}
-        last = self._last.get(key, 0.0)
-        if now - last < self.seconds:
+        last = self._last.get(key)
+        if last is not None and now - last < self.seconds:  # (None = first hit; don't assume monotonic() is large)
             return False
         self._last[key] = now
         return True
