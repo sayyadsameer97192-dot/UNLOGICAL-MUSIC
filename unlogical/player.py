@@ -176,9 +176,15 @@ class GuildPlayer:
         if vc.is_playing() or vc.is_paused():
             vc.stop()
         self._source, self.applied = source, state
-        # lighter on a weak CPU: no in-band FEC, 96 kbps stereo is plenty for music
-        vc.play(source, after=lambda err, g=gen: self._after(g, err), bitrate=96, fec=False,
-                expected_packet_loss=0.0, signal_type="music")
+        # lighter on a weak CPU: no in-band FEC, 96 kbps stereo is plenty for music.
+        # (discord.py requires 0 < expected_packet_loss <= 1, even when FEC is off.)
+        try:
+            vc.play(source, after=lambda err, g=gen: self._after(g, err), bitrate=96, fec=False,
+                    expected_packet_loss=0.01, signal_type="music")
+        except Exception:
+            source.cleanup()  # never leave an orphan ffmpeg process behind
+            self._source, self.applied = None, None
+            raise
         self._paused, self._paused_since, self._idle_since = False, None, None
         self._mark_dirty()
 

@@ -64,6 +64,11 @@ class SourceError(UserFacingError):
 
 def _classify(raw: str) -> SourceError:
     m = (raw or "").lower()
+    if re.search(r"\bdrm\b", m):
+        return SourceError(
+            "That track is DRM-protected, so it can't be played (I never bypass DRM). Use `/search` to pick another version.",
+            "unavailable",
+        )
     if any(k in m for k in ("sign in to confirm", "not a bot", "confirm you", "http error 429", "too many requests")):
         return SourceError(
             "YouTube is rate-limiting / bot-checking this server's IP address. Using another source where possible "
@@ -405,13 +410,13 @@ class Sources:
         return clean_title(first) or clean_title(title)
 
     @classmethod
-    def _best_match(cls, title: str, duration: int | None, candidates: list[Track]) -> Track | None:
-        """Pick the candidate that is the SAME SONG, or None. Never returns a merely related song."""
+    def _ranked_matches(cls, title: str, duration: int | None, candidates: list[Track], limit: int = 3) -> list[Track]:
+        """Candidates that are the SAME SONG, best first. Never includes a merely related song."""
         wanted = cls._primary_title(title)
         if not wanted:
-            return None
+            return []
         want_words = set(wanted.split())
-        best, best_score = None, 0.0
+        scored: list[tuple[float, Track]] = []
         for cand in candidates:
             got = cls._primary_title(cand.title)
             if not got:
@@ -424,23 +429,36 @@ class Sources:
                 score = max(score, 0.85)
             if duration and cand.duration and abs(duration - cand.duration) > 0.25 * duration:
                 score -= 0.3
-            if score > best_score:
-                best, best_score = cand, score
-        return best if best is not None and best_score >= 0.75 else None
+            if score >= 0.75:
+                scored.append((score, cand))
+        scored.sort(key=lambda item: item[0], reverse=True)
+        return [cand for _, cand in scored[:limit]]
 
-    async def _soundcloud_lookup(self, title: str, duration: int | None) -> Track | None:
+    @classmethod
+    def _best_match(cls, title: str, duration: int | None, candidates: list[Track]) -> Track | None:
+        ranked = cls._ranked_matches(title, duration, candidates, 1)
+        return ranked[0] if ranked else None
+
+    async def _soundcloud_lookup_all(self, title: str, duration: int | None, limit: int = 3) -> list[Track]:
         """Find the same song on SoundCloud: search 'song + movie' first, then the song name alone."""
         parts = self._title_parts(title)
         queries = list(dict.fromkeys(q for q in (" ".join(parts[:2]), parts[0] if parts else title) if q))
+        found: list[Track] = []
         for query in queries:
             try:
                 candidates = await self.search_provider("soundcloud", query, 6)
             except SourceError:
                 continue
-            match = self._best_match(title, duration, candidates)
-            if match is not None:
-                return match
-        return None
+            for match in self._ranked_matches(title, duration, candidates, limit):
+                if all(match.uid != other.uid for other in found):
+                    found.append(match)
+            if len(found) >= limit:
+                break
+        return found[:limit]
+
+    async def _soundcloud_lookup(self, title: str, duration: int | None) -> Track | None:
+        found = await self._soundcloud_lookup_all(title, duration, 1)
+        return found[0] if found else None
 
     async def _soundcloud_from_youtube_link(self, url: str) -> Track | None:
         title = await self._youtube_title(url)
@@ -542,21 +560,35 @@ class Sources:
                 if exc.kind in ("blocked", "unavailable") and self.fallback_enabled:
                     try:
                         return await self._resolve_via_soundcloud(track)
-                    except SourceError:
-                        pass  # report the original, more informative error
+                    except SourceError as alt_exc:
+                        if alt_exc.kind == "unavailable":  # e.g. every SoundCloud match is DRM-protected: say so
+                            raise alt_exc from None
+                        # otherwise (no match found...) the original error is the more informative one
             raise
 
     async def _resolve_via_soundcloud(self, track: Track) -> Track:
-        alt = await self._soundcloud_equivalent(track)
-        if alt is None:
+        matches = await self._soundcloud_lookup_all(track.title, track.duration)
+        if not matches:
             raise SourceError(
                 "YouTube isn't available from this server right now and I couldn't find the same song on SoundCloud.", "blocked"
             )
-        log.info("Using SoundCloud instead of YouTube for %r", track.title)
-        track.url, track.source, track.id = alt.url, "soundcloud", alt.id
-        track.thumbnail = track.thumbnail or alt.thumbnail
+        original = (track.url, track.source, track.id)
+        last_error: SourceError | None = None
+        for alt in matches:
+            track.url, track.source, track.id, track.stream_url = alt.url, "soundcloud", alt.id, None
+            try:
+                resolved = await self._resolve_once(track)
+            except SourceError as exc:
+                last_error = exc
+                if exc.kind != "unavailable":  # e.g. DRM-protected upload: try the next match; other errors stop here
+                    break
+                continue
+            log.info("Using SoundCloud instead of YouTube for %r", track.title)
+            resolved.thumbnail = resolved.thumbnail or alt.thumbnail
+            return resolved
+        track.url, track.source, track.id = original
         track.stream_url = None
-        return await self._resolve_once(track)
+        raise last_error or SourceError("No playable SoundCloud match was found.", "blocked")
 
     async def _soundcloud_equivalent(self, track: Track) -> Track | None:
         return await self._soundcloud_lookup(track.title, track.duration)
