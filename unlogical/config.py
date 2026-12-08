@@ -45,6 +45,7 @@ class Config:
     owner_ids: frozenset[int]
     prefix: str
     enable_prefix_commands: bool
+    owners_no_prefix: bool
     dev_guild_id: int | None
     sync_on_start: bool
     database_url: str = field(repr=False)
@@ -103,6 +104,7 @@ def load_config() -> Config:
         owner_ids=_id_set("OWNER_IDS"),
         prefix=_str("COMMAND_PREFIX", "u!")[:5] or "u!",
         enable_prefix_commands=_bool("ENABLE_PREFIX_COMMANDS", False),
+        owners_no_prefix=_bool("OWNERS_NO_PREFIX", True),
         dev_guild_id=int(dev_guild) if dev_guild.isdigit() else None,
         sync_on_start=_bool("SYNC_COMMANDS_ON_START", True),
         database_url=_str("DATABASE_URL"),

@@ -38,6 +38,7 @@ SCHEMA = [
         autoplay INTEGER NOT NULL DEFAULT 0,
         repeat_mode TEXT NOT NULL DEFAULT 'off',
         effects_json TEXT NOT NULL DEFAULT '{}',
+        prefix TEXT,
         updated_at BIGINT NOT NULL DEFAULT 0
     )""",
     "CREATE TABLE IF NOT EXISTS playlists (id {pk}, owner_id BIGINT NOT NULL, name TEXT NOT NULL, created_at BIGINT NOT NULL, UNIQUE(owner_id, name))",
@@ -54,6 +55,7 @@ SCHEMA = [
         guild_id BIGINT PRIMARY KEY, voice_channel_id BIGINT NOT NULL, text_channel_id BIGINT,
         data TEXT NOT NULL, updated_at BIGINT NOT NULL)""",
     "CREATE TABLE IF NOT EXISTS blacklist (target_id BIGINT PRIMARY KEY, kind TEXT NOT NULL, reason TEXT, added_at BIGINT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS noprefix (user_id BIGINT PRIMARY KEY, added_at BIGINT NOT NULL)",
 ]
 
 
@@ -88,10 +90,20 @@ class Database:
             pk = "INTEGER PRIMARY KEY AUTOINCREMENT"
         for stmt in SCHEMA:
             await self.execute(stmt.replace("{pk}", pk))
+        await self._ensure_column("guild_settings", "prefix", "TEXT")  # databases created before this column existed
         await self.execute(
-            "INSERT INTO meta(key, value) VALUES('schema_version', '1') ON CONFLICT(key) DO NOTHING"
+            "INSERT INTO meta(key, value) VALUES('schema_version', '2') ON CONFLICT(key) DO NOTHING"
         )
         log.info("Database ready (%s).", self.backend)
+
+    async def _ensure_column(self, table: str, column: str, decl: str) -> None:
+        """Tiny migration helper: add a column to an existing table when it is missing."""
+        if self.postgres:
+            await self.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {decl}")
+            return
+        columns = await self.fetchall(f"PRAGMA table_info({table})")
+        if not any(c["name"] == column for c in columns):
+            await self.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
     async def close(self) -> None:
         if self._pool is not None:
@@ -144,14 +156,14 @@ class Database:
 
 SETTING_COLUMNS = {
     "dj_role_id", "dj_only", "vote_skip", "default_volume", "announce", "music_channel_id",
-    "autoplay", "repeat_mode", "effects_json",
+    "autoplay", "repeat_mode", "effects_json", "prefix",
 }
 
 
 def default_settings(default_volume: int = 60) -> dict[str, Any]:
     return {
         "dj_role_id": None, "dj_only": 0, "vote_skip": 0, "default_volume": default_volume, "announce": 1,
-        "music_channel_id": None, "autoplay": 0, "repeat_mode": "off", "effects_json": "{}",
+        "music_channel_id": None, "autoplay": 0, "repeat_mode": "off", "effects_json": "{}", "prefix": None,
     }
 
 
@@ -163,11 +175,13 @@ class Store:
         self.default_volume = default_volume
         self._settings_cache: dict[int, dict[str, Any]] = {}
         self.blacklist: dict[int, str] = {}
+        self.noprefix: set[int] = set()
         self._history_writes = 0
 
     async def init(self) -> None:
         rows = await self.db.fetchall("SELECT target_id, kind FROM blacklist")
         self.blacklist = {int(r["target_id"]): r["kind"] for r in rows}
+        self.noprefix = {int(r["user_id"]) for r in await self.db.fetchall("SELECT user_id FROM noprefix")}
 
     # ---- guild settings -------------------------------------------------------
     async def get_settings(self, guild_id: int) -> dict[str, Any]:
@@ -385,4 +399,21 @@ class Store:
         existed = target_id in self.blacklist
         await self.db.execute("DELETE FROM blacklist WHERE target_id = ?", target_id)
         self.blacklist.pop(target_id, None)
+        return existed
+
+    # ---- no-prefix users -------------------------------------------------------
+    async def add_noprefix(self, user_id: int) -> bool:
+        """Return False if the user already had no-prefix access."""
+        if user_id in self.noprefix:
+            return False
+        await self.db.execute(
+            "INSERT INTO noprefix(user_id, added_at) VALUES(?, ?) ON CONFLICT(user_id) DO NOTHING", user_id, int(time.time())
+        )
+        self.noprefix.add(user_id)
+        return True
+
+    async def remove_noprefix(self, user_id: int) -> bool:
+        existed = user_id in self.noprefix
+        await self.db.execute("DELETE FROM noprefix WHERE user_id = ?", user_id)
+        self.noprefix.discard(user_id)
         return existed

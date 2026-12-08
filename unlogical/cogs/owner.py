@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import re
+from typing import Literal
 
 import discord
 from discord import app_commands
@@ -69,7 +70,7 @@ class Owner(commands.Cog, name="Owner"):
     @commands.hybrid_group(name="owner", description="Owner-only controls")
     @app_commands.default_permissions(administrator=True)
     async def owner(self, ctx: commands.Context) -> None:
-        raise UserFacingError("Use a subcommand: servers, sync, ytcheck, blacklist, unblacklist, leave, shutdown.")
+        raise UserFacingError("Use a subcommand: servers, sync, ytcheck, noprefix, blacklist, unblacklist, leave, shutdown.")
 
     @owner.command(name="servers", description="List servers and active voice sessions")
     async def owner_servers(self, ctx: commands.Context) -> None:
@@ -180,6 +181,30 @@ class Owner(commands.Cog, name="Owner"):
         if hints:
             embed.add_field(name="What to do", value=truncate("\n".join(f"• {h}" for h in hints), 1000), inline=False)
         await send(ctx, embed=embed, ephemeral=True)
+
+    @owner.command(name="noprefix", description="Let someone use commands without any prefix (owners already can)")
+    @app_commands.describe(action="add / remove / list", user_id="User ID (needed for add and remove)")
+    async def owner_noprefix(self, ctx: commands.Context, action: Literal["add", "remove", "list"], user_id: str | None = None) -> None:
+        store = self.bot.store
+        if action == "list":
+            owners = ", ".join(f"<@{i}>" for i in sorted(self.bot.owner_ids)) or "the application owner"
+            extra = ", ".join(f"<@{i}>" for i in sorted(store.noprefix)) or "—"
+            state = "ON" if self.bot.cfg.owners_no_prefix else "OFF (OWNERS_NO_PREFIX=false)"
+            text = f"**Owners (automatic, {state}):** {owners}\n**Added by /owner noprefix:** {extra}"
+            if not self.bot.cfg.enable_prefix_commands:
+                text += "\n\n⚠️ Text commands are OFF on this host (`ENABLE_PREFIX_COMMANDS=false`), so no-prefix does nothing yet."
+            await send(ctx, embed=theme.embed("◈ NO-PREFIX ACCESS", text), ephemeral=True)
+            return
+        if not user_id:
+            raise UserFacingError("Give the user's Discord ID.")
+        target = _snowflake(user_id)
+        if action == "add":
+            changed = await store.add_noprefix(target)
+            text = f"<@{target}> can now use commands without a prefix." if changed else "They already have no-prefix access."
+        else:
+            changed = await store.remove_noprefix(target)
+            text = "Removed." if changed else "They weren't on the list."
+        await send(ctx, embed=theme.ok(text), ephemeral=True)
 
     @owner.command(name="shutdown", description="Save all queues and shut the bot down")
     async def owner_shutdown(self, ctx: commands.Context) -> None:

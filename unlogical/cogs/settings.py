@@ -8,7 +8,7 @@ from discord.ext import commands
 from .. import theme
 from ..helpers import control_player, send
 from ..permissions import is_dj
-from ..utils import UserFacingError, md_escape
+from ..utils import UserFacingError, md_escape, valid_prefix
 from ..views import ConfirmView
 
 
@@ -36,6 +36,9 @@ class Settings(commands.Cog, name="Settings"):
         embed.add_field(name="Default volume", value=f"{s['default_volume']}%", inline=True)
         embed.add_field(name="Now Playing announcements", value=_onoff(s["announce"]), inline=True)
         embed.add_field(name="Music channel", value=channel, inline=True)
+        prefix = s["prefix"] or self.bot.cfg.prefix
+        state = "" if self.bot.cfg.enable_prefix_commands else " (text commands are OFF on this host; slash commands work)"
+        embed.add_field(name="Text prefix", value=f"`{prefix}`{state}", inline=True)
         embed.add_field(name="Loop / Autoplay", value=f"{s['repeat_mode']} / {_onoff(s['autoplay'])}", inline=True)
         return embed
 
@@ -51,6 +54,24 @@ class Settings(commands.Cog, name="Settings"):
         await self.bot.store.update_settings(ctx.guild.id, music_channel_id=channel.id if channel else None)  # type: ignore[union-attr]
         text = f"Music commands are now limited to {channel.mention}." if channel else "Music commands work in every channel."
         await send(ctx, embed=theme.ok(text))
+
+    @settings.command(name="prefix", description="Set this server's text-command prefix (leave empty to reset)")
+    @app_commands.describe(new_prefix="1-5 characters, e.g. ! or . or m!  — leave empty to go back to the default")
+    @commands.has_guild_permissions(manage_guild=True)
+    async def settings_prefix(self, ctx: commands.Context, new_prefix: str | None = None) -> None:
+        if new_prefix is None or not new_prefix.strip():
+            await self.bot.store.update_settings(ctx.guild.id, prefix=None)  # type: ignore[union-attr]
+            await send(ctx, embed=theme.ok(f"Prefix reset to the default: `{self.bot.cfg.prefix}`"))
+            return
+        try:
+            cleaned = valid_prefix(new_prefix)
+        except ValueError as exc:
+            raise UserFacingError(str(exc)) from None
+        await self.bot.store.update_settings(ctx.guild.id, prefix=cleaned)  # type: ignore[union-attr]
+        note = "" if self.bot.cfg.enable_prefix_commands else (
+            "\n⚠️ Text commands are switched OFF on this host (`ENABLE_PREFIX_COMMANDS=false`): slash commands still work."
+        )
+        await send(ctx, embed=theme.ok(f"Prefix set to `{cleaned}` — e.g. `{cleaned}play kesariya`.{note}"))
 
     @settings.command(name="announce", description="Post a Now Playing panel whenever a new track starts")
     @app_commands.describe(enabled="On or off")

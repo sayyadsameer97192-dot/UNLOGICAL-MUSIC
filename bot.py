@@ -72,6 +72,21 @@ def voice_stack_problem(discord_py: str, davey: str | None) -> str | None:
     return None
 
 
+async def _dynamic_prefix(bot: "UnlogicalBot", message: discord.Message) -> list[str]:
+    """Prefixes for one message: @mention + the server's prefix (or the default) + "" for no-prefix users."""
+    prefixes = [bot.cfg.prefix]
+    if message.guild is not None and bot.store is not None:
+        try:
+            custom = (await bot.store.get_settings(message.guild.id)).get("prefix")
+        except Exception:  # noqa: BLE001 - a database hiccup must never stop commands working
+            custom = None
+        if custom:
+            prefixes = [str(custom)]
+    if bot.cfg.enable_prefix_commands and bot.store is not None and await bot.is_no_prefix(message.author):
+        prefixes.append("")  # empty prefix = the command name alone is enough; must stay last
+    return commands.when_mentioned_or(*prefixes)(bot, message)
+
+
 def _interaction_expired(error: BaseException) -> bool:
     """Discord error 10062: the 3-second window to acknowledge the interaction was missed."""
     return isinstance(error, discord.NotFound) and getattr(error, "code", None) == 10062
@@ -83,7 +98,7 @@ class UnlogicalBot(commands.Bot):
         intents.typing = False
         intents.message_content = cfg.enable_prefix_commands  # privileged: only when prefix commands are enabled
         super().__init__(
-            command_prefix=commands.when_mentioned_or(cfg.prefix),
+            command_prefix=_dynamic_prefix,
             intents=intents,
             help_command=None,
             case_insensitive=True,
@@ -107,6 +122,16 @@ class UnlogicalBot(commands.Bot):
         self._reported: set[int] = set()
 
     # ------------------------------------------------------------------ helpers
+    async def is_no_prefix(self, user: discord.abc.User) -> bool:
+        """Owners (unless OWNERS_NO_PREFIX=false) and users added with /owner noprefix may skip the prefix."""
+        if user.id in self.store.noprefix:
+            return True
+        if not self.cfg.owners_no_prefix:
+            return False
+        if user.id in self.owner_ids:
+            return True
+        return False if self.owner_ids else await self.is_owner(user)  # no OWNER_IDS: use the Discord application owner
+
     def spawn(self, coro: Coroutine[Any, Any, Any], *, name: str | None = None) -> asyncio.Task:
         """Run a background task whose failures are always logged."""
         task = asyncio.create_task(coro, name=name)

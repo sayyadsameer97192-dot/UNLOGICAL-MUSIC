@@ -48,13 +48,13 @@ CATEGORIES: dict[str, tuple[str, str, str, list[str]]] = {
         "dj status", "dj role", "dj only", "dj voteskip", "dj forceskip",
     ]),
     "server": ("Server Configuration", "⚙️", "Per-server settings (need **Manage Server**).", [
-        "settings show", "settings musicchannel", "settings announce", "settings defaultvolume", "settings reset",
+        "settings show", "settings prefix", "settings musicchannel", "settings announce", "settings defaultvolume", "settings reset",
     ]),
     "profile": ("Profile & Statistics", "📊", "Your stats and bot info.", [
         "profile", "history", "stats", "ping", "invite", "favorite list",
     ]),
     "owner": ("Owner Commands", "🛰️", "Only the bot owner(s) can use these.", [
-        "owner servers", "owner sync", "owner ytcheck", "owner blacklist", "owner unblacklist", "owner leave", "owner shutdown",
+        "owner servers", "owner sync", "owner ytcheck", "owner noprefix", "owner blacklist", "owner unblacklist", "owner leave", "owner shutdown",
     ]),
 }
 # Hybrid groups expose their "fallback" as an app sub-command (e.g. /playlist list) while the text command is

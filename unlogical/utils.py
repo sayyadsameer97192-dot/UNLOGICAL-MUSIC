@@ -17,6 +17,7 @@ __all__ = [
     "is_http_url",
     "is_public_url",
     "valid_name",
+    "valid_prefix",
     "Throttle",
 ]
 
@@ -127,6 +128,18 @@ def valid_name(name: str, max_len: int = 32) -> str:
         raise ValueError(f"Name must be 1-{max_len} characters.")
     if not cleaned.isprintable() or any(c in cleaned for c in "@`|<>\\"):
         raise ValueError("Name contains characters that aren't allowed (@ ` | < > \\).")
+    return cleaned
+
+
+def valid_prefix(text: str, max_len: int = 5) -> str:
+    """Validate a command prefix such as ``!`` or ``m!``. Raises ValueError with a friendly message."""
+    cleaned = (text or "").strip()
+    if not cleaned or len(cleaned) > max_len:
+        raise ValueError(f"The prefix must be 1-{max_len} characters.")
+    if any(ch.isspace() for ch in cleaned) or not cleaned.isprintable():
+        raise ValueError("The prefix can't contain spaces.")
+    if any(ch in cleaned for ch in "@`\\<>"):
+        raise ValueError("The prefix can't contain @ ` \\ < >.")
     return cleaned
 
 
